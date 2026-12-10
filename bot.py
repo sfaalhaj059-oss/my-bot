@@ -19,6 +19,7 @@ db = sqlite3.connect("attendance.db")
 db.execute("CREATE TABLE IF NOT EXISTS sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, start INTEGER, end INTEGER)")
 db.execute("CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT)")
 db.execute("CREATE TABLE IF NOT EXISTS names (user_id INTEGER PRIMARY KEY, name TEXT)")
+db.execute("CREATE TABLE IF NOT EXISTS guilds (guild_id INTEGER PRIMARY KEY, name TEXT, icon TEXT, members INTEGER)")
 db.commit()
 
 
@@ -149,6 +150,32 @@ class Bot(discord.Client):
 
 
 bot = Bot()
+
+
+def save_guilds():
+    db.execute("DELETE FROM guilds")
+    for g in bot.guilds:
+        db.execute(
+            "INSERT OR REPLACE INTO guilds (guild_id, name, icon, members) VALUES (?,?,?,?)",
+            (g.id, g.name, g.icon.url if g.icon else "", g.member_count or 0),
+        )
+    db.commit()
+
+
+@bot.event
+async def on_ready():
+    save_guilds()
+
+
+@bot.event
+async def on_guild_join(guild):
+    save_guilds()
+
+
+@bot.event
+async def on_guild_remove(guild):
+    save_guilds()
+
 
 
 async def update_panel():
