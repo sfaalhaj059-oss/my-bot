@@ -7,6 +7,7 @@ MINUTES_PER_POINT = 10
 TZ_OFFSET = 2
 
 app = Flask(__name__)
+import auth; auth.init(app)
 
 STYLE = "font-family:sans-serif;text-align:center;padding:30px"
 
@@ -125,6 +126,18 @@ def servers():
 <title>السيرفرات</title></head>
 <body style="margin:0;padding:20px;background:#0d0f17;color:#e8e9f0;font-family:sans-serif;text-align:center">
 <h1>🌐 السيرفرات</h1>{cards}<p><a href="/" style="color:#7b86ff">الرئيسية</a></p></body></html>"""
+
+
+
+@app.after_request
+def dash_button(resp):
+    from flask import request
+    if request.path == "/" and resp.mimetype == "text/html":
+        btn = '<a href="/login" style="position:fixed;bottom:18px;left:18px;background:#5b63f0;color:#fff;padding:12px 18px;border-radius:14px;text-decoration:none;font-weight:700;z-index:99">⚙️ لوحة التحكم</a>'
+        data = resp.get_data(as_text=True)
+        if "</body>" in data:
+            resp.set_data(data.replace("</body>", btn + "</body>", 1))
+    return resp
 
 
 app.run(host="0.0.0.0", port=5000)
