@@ -1,21 +1,58 @@
 name: Run Bot
+
 on:
   workflow_dispatch:
   schedule:
     - cron: "0 */6 * * *"
+
 concurrency:
   group: bot
-  cancel-in-progress: true
+  cancel-in-progress: false
+
 jobs:
   run:
     runs-on: ubuntu-latest
     timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install -r requirements.txt
-      - run: python bot.py
+
+      - name: Install
+        run: pip install -r requirements.txt
+
+      - name: Fetch database
+        env:
+          DATA_TOKEN: ${{ secrets.DATA_TOKEN }}
+        run: |
+          git clone "https://x-access-token:${DATA_TOKEN}@github.com/sfaalhaj059-oss/bot-data.git" data
+          if [ -f data/attendance.db ]; then cp data/attendance.db attendance.db; fi
+
+      - name: Prepare saver
+        run: |
+          cat > /tmp/save.sh <<'EOF'
+          cd "$GITHUB_WORKSPACE"
+          [ -f attendance.db ] || exit 0
+          python -c "import sqlite3;s=sqlite3.connect('attendance.db');d=sqlite3.connect('data/attendance.db');s.backup(d);d.close();s.close()"
+          cd data
+          git config user.name bot
+          git config user.email bot@users.noreply.github.com
+          git checkout -B main -q
+          git add attendance.db
+          git commit -q -m "save db" || exit 0
+          git push -q origin HEAD:main
+          EOF
+
+      - name: Run bot
+        timeout-minutes: 350
         env:
           DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
+        run: |
+          ( while true; do sleep 300; bash /tmp/save.sh; done ) &
+          python bot.py
+
+      - name: Save database
+        if: always()
+        run: bash /tmp/save.sh
