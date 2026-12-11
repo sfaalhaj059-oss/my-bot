@@ -49,6 +49,8 @@ jobs:
         timeout-minutes: 350
         env:
           DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
         run: |
           ( while true; do sleep 300; bash /tmp/save.sh; done ) &
           python bot.py
