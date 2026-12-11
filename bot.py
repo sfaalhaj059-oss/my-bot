@@ -1,3 +1,4 @@
+from perms import PermTree
 import os
 import time
 import sqlite3
@@ -139,7 +140,7 @@ class PanelView(discord.ui.View):
 class Bot(discord.Client):
     def __init__(self):
         super().__init__(intents=discord.Intents.default())
-        self.tree = app_commands.CommandTree(self)
+        self.tree = PermTree(self)
 
     async def setup_hook(self):
         self.add_view(PanelView())
@@ -170,6 +171,11 @@ async def on_ready():
 @bot.event
 async def on_guild_join(guild):
     save_guilds()
+    try:
+        import perms
+        perms.register_guild(guild.id, guild.name)
+    except Exception as e:
+        print('guild_join error', e)
 
 
 @bot.event
@@ -235,3 +241,4 @@ async def resetweek(interaction: discord.Interaction):
 
 
 bot.run(TOKEN)
+              
