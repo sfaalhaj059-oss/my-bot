@@ -166,6 +166,12 @@ def save_guilds():
 @bot.event
 async def on_ready():
     save_guilds()
+    try:
+        import perms
+        for g in bot.guilds:
+            perms.register_guild(g.id, g.name)
+    except Exception as e:
+        print('guild_sync error', e)
 
 
 @bot.event
