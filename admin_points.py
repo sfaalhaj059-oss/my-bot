@@ -3,35 +3,64 @@ import discord
 from discord import app_commands
 
 ROLE_KEY = "points_admin_role"
+DEFAULT_GID = 1373071201047679037  # سيرفر تلي: ينسب له القديم
 
 
 def setup_tables(db):
     db.execute(
         "CREATE TABLE IF NOT EXISTS adjustments ("
         "id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, "
-        "points INTEGER, reason TEXT, by_id INTEGER, ts INTEGER)"
+        "points INTEGER, reason TEXT, by_id INTEGER, ts INTEGER, "
+        "guild_id INTEGER)"
     )
+    cols = [r[1] for r in db.execute("PRAGMA table_info(adjustments)").fetchall()]
+    if "guild_id" not in cols:
+        db.execute("ALTER TABLE adjustments ADD COLUMN guild_id INTEGER")
+    db.execute(
+        "UPDATE adjustments SET guild_id=? WHERE guild_id IS NULL",
+        (DEFAULT_GID,),
+    )
+    old = db.execute("SELECT value FROM config WHERE key=?", (ROLE_KEY,)).fetchone()
+    if old:
+        db.execute(
+            "INSERT OR IGNORE INTO config (key, value) VALUES (?, ?)",
+            (f"{ROLE_KEY}:{DEFAULT_GID}", old[0]),
+        )
+        db.execute("DELETE FROM config WHERE key=?", (ROLE_KEY,))
     db.commit()
 
 
-def role_id(db):
-    r = db.execute("SELECT value FROM config WHERE key=?", (ROLE_KEY,)).fetchone()
+def role_id(db, gid):
+    r = db.execute(
+        "SELECT value FROM config WHERE key=?", (f"{ROLE_KEY}:{gid}",)
+    ).fetchone()
     return int(r[0]) if r else 0
 
 
-def adj_total(db, uid, since=0):
-    r = db.execute(
-        "SELECT COALESCE(SUM(points),0) FROM adjustments WHERE user_id=? AND ts>=?",
-        (uid, since),
-    ).fetchone()
+def adj_total(db, uid, since=0, gid=None):
+    if gid is None:
+        r = db.execute(
+            "SELECT COALESCE(SUM(points),0) FROM adjustments "
+            "WHERE user_id=? AND ts>=?",
+            (uid, since),
+        ).fetchone()
+    else:
+        r = db.execute(
+            "SELECT COALESCE(SUM(points),0) FROM adjustments "
+            "WHERE user_id=? AND ts>=? AND guild_id=?",
+            (uid, since, gid),
+        ).fetchone()
     return r[0]
 
 
 def can_manage(db, member):
     if member.guild_permissions.administrator:
         return True
-    rid = role_id(db)
+    rid = role_id(db, member.guild.id)
     return rid != 0 and any(r.id == rid for r in member.roles)
+
+
+NO_PERM = "❌ ما عندك صلاحية نقاط الإدارة."
 
 
 def register(tree, db):
@@ -42,12 +71,12 @@ def register(tree, db):
 
     async def apply(interaction, member, delta, reason):
         if not can_manage(db, interaction.user):
-            return await interaction.response.send_message(
-                "❌ ما عندك صلاحية نقاط الإدارة.", ephemeral=True
-            )
+            return await interaction.response.send_message(NO_PERM, ephemeral=True)
         db.execute(
-            "INSERT INTO adjustments (user_id, points, reason, by_id, ts) VALUES (?,?,?,?,?)",
-            (member.id, delta, reason, interaction.user.id, int(time.time())),
+            "INSERT INTO adjustments (user_id, points, reason, by_id, ts, guild_id) "
+            "VALUES (?,?,?,?,?,?)",
+            (member.id, delta, reason, interaction.user.id,
+             int(time.time()), interaction.guild_id),
         )
         db.commit()
         sign = "➕ إضافة" if delta > 0 else "➖ خصم"
@@ -77,7 +106,7 @@ def register(tree, db):
             )
         db.execute(
             "INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)",
-            (ROLE_KEY, str(role.id)),
+            (f"{ROLE_KEY}:{interaction.guild_id}", str(role.id)),
         )
         db.commit()
         await interaction.response.send_message(
@@ -88,40 +117,35 @@ def register(tree, db):
     @app_commands.describe(member="العضو")
     async def log(interaction: discord.Interaction, member: discord.Member):
         if not can_manage(db, interaction.user):
-            return await interaction.response.send_message(
-                "❌ ما عندك صلاحية نقاط الإدارة.", ephemeral=True
-            )
+            return await interaction.response.send_message(NO_PERM, ephemeral=True)
         rows = db.execute(
             "SELECT points, reason, by_id, ts FROM adjustments "
-            "WHERE user_id=? ORDER BY id DESC LIMIT 10",
-            (member.id,),
+            "WHERE user_id=? AND guild_id=? ORDER BY ts DESC LIMIT 10",
+            (member.id, interaction.guild_id),
         ).fetchall()
         if not rows:
             return await interaction.response.send_message(
                 "ما فيه تعديلات لهذا العضو.", ephemeral=True
             )
         lines = [
-            f"{'➕' if p > 0 else '➖'} {abs(p)} | {r} | <@{b}> | <t:{t}:R>"
-            for p, r, b, t in rows
+            f"{p:+d} | {r} | <@{b}> | <t:{t}:R>" for p, r, b, t in rows
         ]
-        total = adj_total(db, member.id)
         await interaction.response.send_message(
-            f"**سجل {member.display_name}** (المجموع: {total:+d})\n" + "\n".join(lines),
+            f"📜 آخر تعديلات {member.mention}\n" + "\n".join(lines),
             ephemeral=True,
         )
 
-    @group.command(name="top", description="ترتيب الأعضاء حسب نقاط الإدارة")
+    @group.command(name="top", description="ترتيب نقاط الإدارة")
     async def top(interaction: discord.Interaction):
         if not can_manage(db, interaction.user):
-            return await interaction.response.send_message(
-                "❌ ما عندك صلاحية نقاط الإدارة.", ephemeral=True
-            )
+            return await interaction.response.send_message(NO_PERM, ephemeral=True)
         rows = db.execute(
             "SELECT user_id, "
             "SUM(CASE WHEN points>0 THEN points ELSE 0 END), "
             "SUM(CASE WHEN points<0 THEN -points ELSE 0 END), "
-            "SUM(points) FROM adjustments "
-            "GROUP BY user_id ORDER BY SUM(points) DESC LIMIT 15"
+            "SUM(points) FROM adjustments WHERE guild_id=? "
+            "GROUP BY user_id ORDER BY SUM(points) DESC LIMIT 15",
+            (interaction.guild_id,),
         ).fetchall()
         if not rows:
             return await interaction.response.send_message(
@@ -139,13 +163,11 @@ def register(tree, db):
         )
         await interaction.response.send_message(embed=embed)
 
-    @group.command(name="mine", description="كم نقاط الإدارة عندك")
+    @group.command(name="mine", description="نقاط الإدارة عندك")
     async def mine(interaction: discord.Interaction):
         if not can_manage(db, interaction.user):
-            return await interaction.response.send_message(
-                "❌ هذا الأمر للإدارة فقط.", ephemeral=True
-            )
-        total = adj_total(db, interaction.user.id)
+            return await interaction.response.send_message(NO_PERM, ephemeral=True)
+        total = adj_total(db, interaction.user.id, gid=interaction.guild_id)
         await interaction.response.send_message(
             f"نقاط الإدارة عندك: **{total}**", ephemeral=True
         )
